@@ -11,7 +11,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1166.0",
     "@aws-sdk/s3-request-presigner": "^3.1166.0",
-    "@scanii/core": "^1.5.0"
+    "@scanii/core": "^1.5.1"
   },
   "devDependencies": {
     "aws-sdk-client-mock": "^4.0.1",
