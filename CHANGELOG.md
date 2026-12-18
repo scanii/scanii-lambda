@@ -4,6 +4,8 @@ All notable changes to `scanii-lambda` are documented here. Versions follow [Sem
 
 ## [Unreleased]
 
+## [3.1.2] — 2026-12-18
+
 ### Changed
 
 - `@scanii/core` is updated from 1.5.0 to 1.5.1
@@ -18,6 +20,9 @@ All notable changes to `scanii-lambda` are documented here. Versions follow [Sem
   CVE-2026-144291). Both are development dependencies (mocha, eslint) and do not
   run in the function, but they ship in the deployed package (see 3.0.3)
   ([#130](https://github.com/scanii/scanii-lambda/pull/130)).
+- `cross-spawn` is updated from 7.0.6 to 7.1.1 for CVE-2026-137197,
+  CVE-2026-137198, CVE-2026-137199
+  ([#128](https://github.com/scanii/scanii-lambda/pull/128)).
 
 ## [3.1.1] — Tagging and delete-on-findings fix, security updates
 
