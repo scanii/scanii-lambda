@@ -2,6 +2,23 @@
 
 All notable changes to `scanii-lambda` are documented here. Versions follow [SemVer](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+
+- `@scanii/core` is updated from 1.5.0 to 1.5.1
+  ([#127](https://github.com/scanii/scanii-lambda/pull/127)). 1.5.1 only drops
+  the "v2.2 preview" label from two methods the lambda does not call; `fetch`
+  and `retrieve` are unchanged.
+
+### Security
+
+- `minimatch` is held at 11.0.11 instead of 11.0.7 (CVE-2026-140006,
+  CVE-2026-141514), and `glob` at 14.0.8 by a new override (CVE-2026-137196,
+  CVE-2026-144291). Both are development dependencies (mocha, eslint) and do not
+  run in the function, but they ship in the deployed package (see 3.0.3)
+  ([#130](https://github.com/scanii/scanii-lambda/pull/130)).
+
 ## [3.1.1] — Tagging and delete-on-findings fix, security updates
 
 ### Fixed
