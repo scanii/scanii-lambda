@@ -106,18 +106,19 @@ that window:
 
 1. Find the queue in the console (its URL is also a stack output,
    `SubmitFailuresQueueUrl`).
-2. Each message body is the original S3 event for an object that was not
-   submitted. To retry an object, either re-upload it to the bucket (a fresh
-   event will be generated), or invoke the submit function directly with the
-   message body as the payload:
+2. Each message is an invocation record: the original S3 event for the object
+   that was not submitted sits under `requestPayload`. To retry an object,
+   extract that event into `event.json` and invoke the submit function with
+   it, or simply re-upload the object to the bucket so the S3 trigger generates
+   a fresh event:
 
    ```bash
    aws lambda invoke --function-name <stack-name>-Submit \
-     --payload file://event.json response.json
+     --payload fileb://event.json response.json
    ```
 
 3. After replaying, check the submit function's logs for the Scanii submission
-   ID and delete the message from the queue.
+   ID before deleting the message from the queue.
 
 Objects that are never replayed are never scanned, and the queue message
 disappears after the retention window.

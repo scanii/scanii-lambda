@@ -71,8 +71,12 @@ Resources:
       AutoPublishAlias: live # enables automatic version tracking
       # The S3 trigger is added in the console on the function itself
       # ($LATEST), so the failure destination must apply there, not only on
-      # the live alias.
-      OnFailureDestination: !Ref ScaniiSubmitFailuresQueue
+      # the live alias. SAM configures the function ($LATEST) and adds the
+      # sqs:SendMessage permission automatically.
+      Destinations:
+        OnFailure:
+          Type: SQS
+          Destination: !GetAtt ScaniiSubmitFailuresQueue.Arn
       ReservedConcurrentExecutions: !If [HasReservedConcurrency, !Ref submitReservedConcurrency, !Ref AWS::NoValue]
 
       Environment:
