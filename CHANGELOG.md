@@ -45,6 +45,13 @@ All notable changes to `scanii-lambda` are documented here. Versions follow [Sem
 - The submit handler no longer logs the full presigned S3 URL, a working link
   to the customer's object for its whole lifetime. It logs the bucket and key
   instead ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
+- Retries now also cover interrupted response bodies: a stream that dies
+  mid-read surfaces as a raw transport error instead of a `ScaniiError`, and
+  previously fell through to the log-and-return path, losing the submission
+  ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
+- Retries stop before the signed URL's configured lifetime runs out, instead
+  of resubmitting an expired URL that Scanii accepts but then fails to fetch
+  ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
 
 ## [3.1.2] — 2026-12-18
 

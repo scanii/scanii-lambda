@@ -177,5 +177,62 @@ describe('client tests', () => {
       );
       assert.strictEqual(nock.pendingMocks().length, 1, 'the second attempt should not have been made');
     });
+
+    it('retries raw transport errors from interrupted response bodies', async function () {
+      const client = new scanii.ScaniiClient('foo', 'bar', ENDPOINT, 3, 0);
+      let calls = 0;
+      const result = await client._retry(() => {
+        calls++;
+        if (calls < 3) {
+          throw Object.assign(new TypeError('terminated'), { code: 'UND_ERR_SOCKET' });
+        }
+        return 'ok';
+      });
+      assert.strictEqual(result, 'ok');
+      assert.strictEqual(calls, 3);
+    });
+
+    it('throws ScaniiError when raw transport errors exhaust retries', async function () {
+      const client = new scanii.ScaniiClient('foo', 'bar', ENDPOINT, 2, 0);
+      await assert.rejects(
+        () => client._retry(() => {
+          throw Object.assign(new TypeError('terminated'), { code: 'UND_ERR_SOCKET' });
+        }),
+        (e) => {
+          assert.strictEqual(e.attempts, 2);
+          assert.strictEqual(e.cause.code, 'UND_ERR_SOCKET');
+          return true;
+        }
+      );
+    });
+
+    it('does not retry non-transport errors', async function () {
+      const client = new scanii.ScaniiClient('foo', 'bar', ENDPOINT, 3, 0);
+      let calls = 0;
+      await assert.rejects(
+        () => client._retry(() => {
+          calls++;
+          throw new TypeError('some bug');
+        }),
+        (e) => e instanceof TypeError && e.message === 'some bug'
+      );
+      assert.strictEqual(calls, 1);
+    });
+
+    it('stops retrying before the signed URL expires', async function () {
+      const client = new scanii.ScaniiClient('foo', 'bar', ENDPOINT, 5, 0, { urlExpiresAt: Date.now() + 100 });
+      let calls = 0;
+      await assert.rejects(
+        () => client._retry(() => {
+          calls++;
+          throw Object.assign(new TypeError('terminated'), { code: 'UND_ERR_SOCKET' });
+        }),
+        (e) => {
+          assert.strictEqual(e.attempts, 1);
+          return true;
+        }
+      );
+      assert.strictEqual(calls, 1);
+    });
   });
 });

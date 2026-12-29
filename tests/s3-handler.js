@@ -346,4 +346,18 @@ describe('rate limit handling in the S3 handler', () => {
       }
     );
   });
+
+  it('stops retrying before the signed URL expires and throws', async () => {
+    rateLimitedFetch();
+    rateLimitedFetch();
+    CONFIG.MAX_ATTEMPTS = 3;
+    CONFIG.SIGNED_URL_DURATION = 0;
+    await assert.rejects(
+      () => handler(s3Event('photo.png'), {}),
+      (e) => {
+        assert.strictEqual(e.attempts, 1);
+        return true;
+      }
+    );
+  });
 })
