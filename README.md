@@ -98,8 +98,13 @@ network failures, waiting for the server's `Retry-After` when it sends one, and
 stops retrying before the function runs out of time. If an object still could
 not be submitted, the function fails the invocation so Lambda's own asynchronous
 retries apply. If every attempt fails, the original S3 event is delivered to the
-`<stack-name>-submit-failures` SQS queue created by the application, so nothing
-is silently dropped.
+`<stack-name>-submit-failures` SQS queue created by the application.
+
+The queue only receives retryable failures that ran out of retries.
+Non-retryable failures — bad or missing credentials, missing configuration, a
+`400` from the API, a directory key — are logged and returned without reaching
+the queue, so an empty queue is not proof that every submission succeeded.
+Watch the submit function's CloudWatch logs as well.
 
 The queue keeps messages for up to 14 days (the SQS maximum). Replay them within
 that window:
@@ -122,6 +127,15 @@ that window:
 
 Objects that are never replayed are never scanned, and the queue message
 disappears after the retention window.
+
+One caveat: the submit function addresses objects by bucket and key, so a
+replay scans whatever the key holds at replay time. If the object was
+overwritten during the retention window, the replacement is scanned instead of
+the original (and with `actionDeleteObjectOnFinding`, the replacement is the
+one deletion could remove). The same is true of the normal flow: Scanii fetches
+the object after the submission, so an overwrite in between is scanned as the
+new content. Replay failures promptly, and for long retention windows consider
+bucket versioning.
 
 ## Actions
 
