@@ -37,8 +37,26 @@ Parameters:
     AllowedValues:
       - true
       - false
+  submitReservedConcurrency:
+    Description: >-
+      Optional reserved concurrency for the submit function, to keep a bulk
+      upload from exceeding your Scanii API rate limit. Leave empty for no
+      limit. Note this caps concurrent function invocations, not requests per
+      second.
+    Type: String
+    Default: ''
+
+Conditions:
+  HasReservedConcurrency: !Not [!Equals [!Ref submitReservedConcurrency, '']]
 
 Resources:
+  ScaniiSubmitFailuresQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-submit-failures"
+      # 14 days, the SQS maximum: objects that could not be submitted stay
+      # recoverable here for as long as possible.
+      MessageRetentionPeriod: 1209600
   ScaniiSubmitFn:
     Type: AWS::Serverless::Function
     DependsOn: ScaniiCallbackFn
@@ -51,6 +69,11 @@ Resources:
       Timeout: 300
       Description: Submits objects to be analyzed by scanii.com
       AutoPublishAlias: live # enables automatic version tracking
+      # The S3 trigger is added in the console on the function itself
+      # ($LATEST), so the failure destination must apply there, not only on
+      # the live alias.
+      OnFailureDestination: !Ref ScaniiSubmitFailuresQueue
+      ReservedConcurrentExecutions: !If [HasReservedConcurrency, !Ref submitReservedConcurrency, !Ref AWS::NoValue]
 
       Environment:
         Variables:
@@ -107,3 +130,6 @@ Outputs:
   ApiURL:
     Description: "Status!"
     Value: "Scanii-lambda reporting for duty!"
+  SubmitFailuresQueueUrl:
+    Description: "SQS queue holding S3 events the submit function could not process"
+    Value: !Ref ScaniiSubmitFailuresQueue

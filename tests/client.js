@@ -25,6 +25,18 @@ const failRetrieve = (id) =>
     .get(`/v2.2/files/${id}`)
     .reply(555, '{"error":"server error"}');
 
+const rateLimitedFetch = (retryAfterSeconds) => {
+  const headers = retryAfterSeconds === undefined ? {} : { 'Retry-After': String(retryAfterSeconds) };
+  return nock(ENDPOINT)
+    .post('/v2.2/files/fetch')
+    .reply(429, '{"error":"rate limit exceeded"}', headers);
+};
+
+const badRequestFetch = () =>
+  nock(ENDPOINT)
+    .post('/v2.2/files/fetch')
+    .reply(400, '{"error":"bad request"}');
+
 describe('client tests', () => {
   afterEach(function () {
     nock.cleanAll();
@@ -101,6 +113,69 @@ describe('client tests', () => {
           return true;
         }
       );
+    });
+  });
+
+  describe('rate limit and non-retryable handling', () => {
+    it('retries a 429 and waits for Retry-After', async function () {
+      rateLimitedFetch(1);
+      okFetch();
+      const client = new scanii.ScaniiClient('foo', 'bar', ENDPOINT, 3, 0);
+      const start = Date.now();
+      const result = await client.fetch('https://acme.com', {}, 'https://acme.com/callback');
+      assert.strictEqual(result.id, 'abc123');
+      assert.ok(Date.now() - start >= 900, 'should have waited for Retry-After: 1');
+    });
+
+    it('does not retry a 400', async function () {
+      badRequestFetch();
+      const client = new scanii.ScaniiClient('foo', 'bar', ENDPOINT, 5, 0);
+      await assert.rejects(
+        () => client.fetch('https://acme.com', {}, 'https://acme.com/callback'),
+        (e) => {
+          assert.strictEqual(e.statusCode, 400);
+          return true;
+        }
+      );
+      assert.ok(nock.isDone(), 'the 400 should have been the only request made');
+    });
+
+    it('retries transport errors', async function () {
+      nock(ENDPOINT).post('/v2.2/files/fetch').replyWithError('ECONNREFUSED');
+      okFetch();
+      const client = new scanii.ScaniiClient('foo', 'bar', ENDPOINT, 3, 0);
+      const result = await client.fetch('https://acme.com', {}, 'https://acme.com/callback');
+      assert.strictEqual(result.id, 'abc123');
+    });
+
+    it('throws ScaniiError when repeated 429s run out', async function () {
+      rateLimitedFetch();
+      rateLimitedFetch();
+      rateLimitedFetch();
+      const client = new scanii.ScaniiClient('foo', 'bar', ENDPOINT, 3, 0);
+      await assert.rejects(
+        () => client.fetch('https://acme.com', {}, 'https://acme.com/callback'),
+        (e) => {
+          assert.strictEqual(e.attempts, 3);
+          assert.ok(e.cause, 'the exhausted error should keep the last failure as cause');
+          assert.strictEqual(e.cause.statusCode, 429);
+          return true;
+        }
+      );
+    });
+
+    it('stops retrying before the deadline', async function () {
+      rateLimitedFetch();
+      rateLimitedFetch();
+      const client = new scanii.ScaniiClient('foo', 'bar', ENDPOINT, 5, 0, { deadline: Date.now() + 100 });
+      await assert.rejects(
+        () => client.fetch('https://acme.com', {}, 'https://acme.com/callback'),
+        (e) => {
+          assert.strictEqual(e.attempts, 1);
+          return true;
+        }
+      );
+      assert.strictEqual(nock.pendingMocks().length, 1, 'the second attempt should not have been made');
     });
   });
 });
