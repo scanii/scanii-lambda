@@ -1,4 +1,5 @@
 const assert = require('assert')
+const http = require('http')
 const nock = require('nock')
 const scanii = require("../lib/client");
 
@@ -234,5 +235,46 @@ describe('client tests', () => {
       );
       assert.strictEqual(calls, 1);
     });
+  });
+});
+
+describe('interrupted response bodies', () => {
+  // Node's native fetch surfaces a response whose stream dies mid-read as
+  // TypeError('terminated') with the transport code on the cause, and
+  // @scanii/core does not wrap that. This exercises the real error shape
+  // end to end with a server that interrupts a 429 mid-body.
+  let server;
+  let endpoint;
+
+  before(async function () {
+    server = http.createServer((req, res) => {
+      res.writeHead(429, { 'Content-Type': 'application/json', 'Content-Length': '100' });
+      res.write('{"error":"rate');
+      res.socket.destroy();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    endpoint = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  after(function () {
+    server.close();
+  });
+
+  it('retries an interrupted 429 body instead of losing the submission', async function () {
+    const client = new scanii.ScaniiClient('foo', 'bar', endpoint, 2, 0);
+    await assert.rejects(
+      () => client.fetch('https://acme.com', {}, 'https://acme.com/callback'),
+      (e) => {
+        assert.strictEqual(e.attempts, 2, 'both attempts should have been made');
+        let current = e.cause;
+        let foundTransportCode = false;
+        for (let depth = 0; depth < 3 && current; depth++) {
+          if (current.code) foundTransportCode = true;
+          current = current.cause;
+        }
+        assert.ok(foundTransportCode, 'expected a transport code in the cause chain');
+        return true;
+      }
+    );
   });
 });
