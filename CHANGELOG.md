@@ -4,6 +4,8 @@ All notable changes to `scanii-lambda` are documented here. Versions follow [Sem
 
 ## [Unreleased]
 
+## [3.2.0] — 2026-12-30
+
 ### Added
 
 - The submit function now sends `User-Agent: scanii-lambda/{version}` (via
