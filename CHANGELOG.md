@@ -29,7 +29,6 @@ All notable changes to `scanii-lambda` are documented here. Versions follow [Sem
   instead of a random wait of up to 30 s. Retries stop before the function's
   remaining time runs out, using a deadline derived from the Lambda context
   ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
-
 - `@scanii/core` is updated from 1.5.1 to 1.5.2
   ([#133](https://github.com/scanii/scanii-lambda/pull/133)).
 
