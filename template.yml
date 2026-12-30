@@ -37,8 +37,26 @@ Parameters:
     AllowedValues:
       - true
       - false
+  submitReservedConcurrency:
+    Description: >-
+      Optional reserved concurrency for the submit function, to keep a bulk
+      upload from exceeding your Scanii API rate limit. Leave empty for no
+      limit. Note this caps concurrent function invocations, not requests per
+      second.
+    Type: String
+    Default: ''
+
+Conditions:
+  HasReservedConcurrency: !Not [!Equals [!Ref submitReservedConcurrency, '']]
 
 Resources:
+  ScaniiSubmitFailuresQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-submit-failures"
+      # 14 days, the SQS maximum: objects that could not be submitted stay
+      # recoverable here for as long as possible.
+      MessageRetentionPeriod: 1209600
   ScaniiSubmitFn:
     Type: AWS::Serverless::Function
     DependsOn: ScaniiCallbackFn
@@ -51,6 +69,7 @@ Resources:
       Timeout: 300
       Description: Submits objects to be analyzed by scanii.com
       AutoPublishAlias: live # enables automatic version tracking
+      ReservedConcurrentExecutions: !If [HasReservedConcurrency, !Ref submitReservedConcurrency, !Ref AWS::NoValue]
 
       Environment:
         Variables:
@@ -63,6 +82,28 @@ Resources:
         - S3ReadPolicy:
             BucketName:
               Ref: bucketName
+        - Statement:
+            Effect: "Allow"
+            Action:
+              - "sqs:SendMessage"
+            Resource: !GetAtt ScaniiSubmitFailuresQueue.Arn
+
+  # An explicit EventInvokeConfig instead of the SAM function's
+  # EventInvokeConfig property: with AutoPublishAlias, SAM attaches that one
+  # to the live alias, but the S3 trigger is added in the console on the
+  # function itself ($LATEST), and that is where the destination must apply.
+  # With no Qualifier, this config covers $LATEST.
+  ScaniiSubmitFnFailuresConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref ScaniiSubmitFn
+      # SAM's own EventInvokeConfig property would attach to the live alias
+      # here; the console adds the S3 trigger on the function itself, so this
+      # targets $LATEST the same way SAM does for a function without an alias.
+      Qualifier: "$LATEST"
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt ScaniiSubmitFailuresQueue.Arn
 
   ScaniiCallbackFn:
     Type: AWS::Serverless::Function
@@ -107,3 +148,6 @@ Outputs:
   ApiURL:
     Description: "Status!"
     Value: "Scanii-lambda reporting for duty!"
+  SubmitFailuresQueueUrl:
+    Description: "SQS queue holding S3 events the submit function could not process"
+    Value: !Ref ScaniiSubmitFailuresQueue

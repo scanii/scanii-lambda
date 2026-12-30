@@ -276,3 +276,88 @@ describe('S3 handler tests', () => {
     assert.ok(capturedOptions.expiresIn === CONFIG.SIGNED_URL_DURATION);
   });
 })
+
+describe('rate limit handling in the S3 handler', () => {
+  // A console-style S3 trigger delivers this event straight to the function
+  // ($LATEST), which is what the on-failure destination and the throw-vs-return
+  // behavior below are tested against.
+  const s3Event = (key) => ({
+    Records: [{
+      eventSource: 'aws:s3',
+      s3: {
+        bucket: { name: 'scanii-mu' },
+        object: { key, size: 1 },
+      },
+    }],
+  });
+
+  const rateLimitedFetch = () =>
+    nock('https://api-us1.scanii.com')
+      .post('/v2.2/files/fetch')
+      .reply(429, '{"error":"rate limit exceeded"}');
+
+  beforeEach(() => {
+    s3HandlerModule._getSignedUrl = async () => 'https://s3.amazonaws.com/';
+    CONFIG.CALLBACK_URL = "https://example.com/callback/";
+    CONFIG.KEY = "k";
+    CONFIG.SECRET = "s";
+    CONFIG.MAX_ATTEMPT_DELAY_MSEC = 0;
+  });
+
+  afterEach(() => {
+    nock.cleanAll();
+    s3HandlerModule._getSignedUrl = getSignedUrl;
+    defaults();
+  });
+
+  it('throws when retries on 429s run out, so Lambda retries and the destination fires', async () => {
+    rateLimitedFetch();
+    rateLimitedFetch();
+    CONFIG.MAX_ATTEMPTS = 2;
+    await assert.rejects(
+      () => handler(s3Event('photo.png'), {}),
+      (e) => {
+        assert.strictEqual(e.attempts, 2);
+        return true;
+      }
+    );
+  });
+
+  it('returns a 500 body on a non-retryable 400 instead of throwing', async () => {
+    nock('https://api-us1.scanii.com')
+      .post('/v2.2/files/fetch')
+      .reply(400, '{"error":"bad request"}');
+    CONFIG.MAX_ATTEMPTS = 3;
+    const result = await handler(s3Event('photo.png'), {});
+    assert.strictEqual(result.statusCode, 500);
+    assert.ok(nock.isDone(), 'the 400 should not have been retried');
+  });
+
+  it('stops retrying when the invocation is nearly out of time', async () => {
+    rateLimitedFetch();
+    rateLimitedFetch();
+    CONFIG.MAX_ATTEMPTS = 5;
+    const context = { getRemainingTimeInMillis: () => 10 };
+    await assert.rejects(
+      () => handler(s3Event('photo.png'), context),
+      (e) => {
+        assert.strictEqual(e.attempts, 1);
+        return true;
+      }
+    );
+  });
+
+  it('stops retrying before the signed URL expires and throws', async () => {
+    rateLimitedFetch();
+    rateLimitedFetch();
+    CONFIG.MAX_ATTEMPTS = 3;
+    CONFIG.SIGNED_URL_DURATION = 0;
+    await assert.rejects(
+      () => handler(s3Event('photo.png'), {}),
+      (e) => {
+        assert.strictEqual(e.attempts, 1);
+        return true;
+      }
+    );
+  });
+})

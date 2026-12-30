@@ -20,7 +20,10 @@ The application creates:
 
 1. A submit Lambda function that receives S3 object-created events.
 2. A callback Lambda function behind API Gateway that receives Scanii results.
-3. IAM permissions for the selected bucket so the functions can read objects,
+3. An SQS queue that holds S3 events the submit function could not process
+   after its retries, so failed submissions stay recoverable. See
+   [When a submission fails](#when-a-submission-fails).
+4. IAM permissions for the selected bucket so the functions can read objects,
    tag objects, and optionally delete objects with findings.
 
 The submit function creates a short-lived signed S3 URL, sends that URL to
@@ -54,6 +57,7 @@ monitor.
 | `scaniiApiEndpoint` | Yes | Regional Scanii API host. The default is `api-us1.scanii.com`. Use the host only, without `https://`. See [Endpoints and regions](https://docs.scanii.com/article/161-endpoints-and-regions). |
 | `actionTagObject` | No | Set to `true` to add Scanii result tags to processed objects. Default: `true`. |
 | `actionDeleteObjectOnFinding` | No | Set to `true` to delete objects when Scanii reports findings. Default: `false`. |
+| `submitReservedConcurrency` | No | Optional reserved concurrency for the submit function, to keep a bulk upload under your Scanii API rate limit. Leave empty for no limit. Note: reserved concurrency caps how many invocations run at the same time, it is not a requests-per-second limit, so even one invocation at a time can still make more than 10 API requests per second. |
 
 For supported endpoint values, see
 [Endpoints and regions](https://docs.scanii.com/article/161-endpoints-and-regions).
@@ -86,6 +90,52 @@ In the Lambda console:
 7. Save the trigger.
 
 New matching uploads will now be submitted to Scanii.
+
+## When a submission fails
+
+The submit function retries Scanii API rate limits (`429`), server errors, and
+network failures, waiting for the server's `Retry-After` when it sends one, and
+stops retrying before the function runs out of time. If an object still could
+not be submitted, the function fails the invocation so Lambda's own asynchronous
+retries apply. If every attempt fails, the original S3 event is delivered to the
+`<stack-name>-submit-failures` SQS queue created by the application.
+
+The queue only receives retryable failures that ran out of retries.
+Non-retryable failures — bad or missing credentials, missing configuration, a
+`400` from the API, a directory key — are logged and returned without reaching
+the queue, so an empty queue is not proof that every submission succeeded.
+Watch the submit function's CloudWatch logs as well.
+
+The queue keeps messages for up to 14 days (the SQS maximum). Replay them within
+that window:
+
+1. Find the queue in the console (its URL is also a stack output,
+   `SubmitFailuresQueueUrl`).
+2. Each message is an invocation record: the original S3 event for the object
+   that was not submitted sits under `requestPayload`. To retry an object,
+   extract that event into `event.json` and invoke the submit function with
+   it, or simply re-upload the object to the bucket so the S3 trigger generates
+   a fresh event:
+
+   ```bash
+   aws lambda invoke --function-name <stack-name>-Submit \
+     --payload fileb://event.json response.json
+   ```
+
+3. After replaying, check the submit function's logs for the Scanii submission
+   ID before deleting the message from the queue.
+
+Objects that are never replayed are never scanned, and the queue message
+disappears after the retention window.
+
+One caveat: the submit function addresses objects by bucket and key, so a
+replay scans whatever the key holds at replay time. If the object was
+overwritten during the retention window, the replacement is scanned instead of
+the original (and with `actionDeleteObjectOnFinding`, the replacement is the
+one deletion could remove). The same is true of the normal flow: Scanii fetches
+the object after the submission, so an overwrite in between is scanned as the
+new content. Replay failures promptly, and for long retention windows consider
+bucket versioning.
 
 ## Actions
 

@@ -4,6 +4,53 @@ All notable changes to `scanii-lambda` are documented here. Versions follow [Sem
 
 ## [Unreleased]
 
+### Added
+
+- The submit function now sends `User-Agent: scanii-lambda/{version}` (via
+  `@scanii/core`'s `userAgent` option), so Scanii can tell its traffic apart
+  from other Node.js clients.
+- An SQS on-failure destination (`<stack-name>-submit-failures`, 14-day
+  message retention) on the submit function. The S3 trigger is added in the
+  console on the function itself (`$LATEST`), so the destination applies
+  there, and objects that could not be submitted stay visible and replayable
+  instead of vanishing. The README covers replay
+  ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
+- An optional `submitReservedConcurrency` deployment parameter for the submit
+  function's reserved concurrency. Reserved concurrency caps concurrent
+  invocations, not requests per second
+  ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
+
+### Changed
+
+- The retry wrapper (`lib/client.js`) now retries only `429`, `5xx`, and
+  network errors, and fails at once on other `4xx` such as a `400`, which
+  previously cost ten requests per object. A `429` waits for the server's
+  `Retry-After`; other retryable failures use exponential backoff with jitter
+  instead of a random wait of up to 30 s. Retries stop before the function's
+  remaining time runs out, using a deadline derived from the Lambda context
+  ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
+
+### Fixed
+
+- When retries on a retryable error ran out, the S3 handler returned a `500`
+  body instead of throwing. S3 invokes the function asynchronously, so a normal
+  return counted as success: Lambda never retried and the object was never
+  scanned, with nothing telling the customer. The handler now throws on
+  exhausted retries so Lambda's asynchronous retries and the on-failure
+  destination apply; non-retryable errors (a `400`, a directory key, missing
+  config) are still logged and returned
+  ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
+- The submit handler no longer logs the full presigned S3 URL, a working link
+  to the customer's object for its whole lifetime. It logs the bucket and key
+  instead ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
+- Retries now also cover interrupted response bodies: a stream that dies
+  mid-read surfaces as a raw transport error instead of a `ScaniiError`, and
+  previously fell through to the log-and-return path, losing the submission
+  ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
+- Retries stop before the signed URL's configured lifetime runs out, instead
+  of resubmitting an expired URL that Scanii accepts but then fails to fetch
+  ([uvasoftware/sdks#13](https://github.com/uvasoftware/sdks/issues/13)).
+
 ## [3.1.2] — 2026-12-18
 
 ### Changed
